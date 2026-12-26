@@ -1,14 +1,15 @@
 # Publisher Metadata
-set(SUNSHINE_PUBLISHER_NAME "SudoMaker"
+set(SUNSHINE_PUBLISHER_NAME "LinkPulse"
         CACHE STRING "The name of the publisher (or fork developer) of the application.")
-set(SUNSHINE_PUBLISHER_WEBSITE "https://www.sudomaker.com"
+set(SUNSHINE_PUBLISHER_WEBSITE "https://github.com/fireworks-chen/linkpulse-engine-win"
         CACHE STRING "The URL of the publisher's website.")
-set(SUNSHINE_PUBLISHER_ISSUE_URL "https://github.com/ClassicOldSong/Apollo/issues"
+set(SUNSHINE_PUBLISHER_ISSUE_URL "https://github.com/fireworks-chen/linkpulse-engine-win/issues"
         CACHE STRING "The URL of the publisher's support site or issue tracker.
         If you provide a modified version of Sunshine, we kindly request that you use your own url.")
 
 option(BUILD_DOCS "Build documentation" OFF)
 option(BUILD_TESTS "Build tests" OFF)
+option(SUNSHINE_ENABLE_CPACK "Enable CPack packaging targets" OFF)
 option(NPM_OFFLINE "Use offline npm packages. You must ensure packages are in your npm cache." OFF)
 
 option(BUILD_WERROR "Enable -Werror flag." OFF)

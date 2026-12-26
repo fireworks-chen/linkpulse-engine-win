@@ -1,0 +1,437 @@
+name: Build LinkPulse Engine (Windows x64)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win-x64:
+    name: Build & Verify Windows x64 Headless Engine
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-libatomic
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-zlib
+
+      - name: Configure and build linkpulse-engine.exe
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          RAW_REF="${GITHUB_REF_NAME}"
+          if [[ "${RAW_REF}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            export BUILD_VERSION="${BASH_REMATCH[1]}"
+          else
+            export BUILD_VERSION="0.1.0"
+          fi
+          export BRANCH="${GITHUB_REF_NAME}"
+          export COMMIT="${GITHUB_SHA:0:8}"
+
+          echo "Building version=${BUILD_VERSION} commit=${COMMIT} branch=${BRANCH}"
+          g++ --version
+          cmake --version
+
+          cmake \
+            -B build \
+            -G Ninja \
+            -S . \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=OFF \
+            -DBUILD_WERROR=OFF \
+            -DSUNSHINE_ENABLE_TRAY=OFF \
+            -DSUNSHINE_ENABLE_CPACK=OFF \
+            -DSUNSHINE_ASSETS_DIR=assets \
+            -DSUNSHINE_PUBLISHER_NAME="LinkPulse" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/fireworks-chen/linkpulse-engine-win" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/fireworks-chen/linkpulse-engine-win/issues"
+
+          cmake --build build --target sunshine
+          strip build/linkpulse-engine.exe
+          ls -lh build/linkpulse-engine.exe
+
+      - name: Verify DLL linkage and stage MSYS2 runtime
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          linkage="$(ldd build/linkpulse-engine.exe)"
+          echo "=== ldd build/linkpulse-engine.exe ==="
+          echo "${linkage}"
+
+          unexpected="$(awk '
+            BEGIN { IGNORECASE = 1 }
+            $1 == "zlib1.dll" { next }
+            $1 ~ /^api-ms-win-/ { next }
+            $1 ~ /^ext-ms-win-/ { next }
+            $0 ~ /=>[[:space:]]+not found/ { print }
+            $0 ~ /=>[[:space:]]+\/(clangarm64|clang64|mingw32|mingw64|ucrt64)\/bin\// { print }
+          ' <<< "${linkage}")"
+
+          if [[ -n "${unexpected}" ]]; then
+            echo "ERROR: Unexpected non-system runtime DLL dependencies detected:"
+            echo "${unexpected}"
+            exit 1
+          fi
+
+          mkdir -p stage/assets/shaders stage/drivers/sudovda
+          cp build/linkpulse-engine.exe stage/linkpulse-engine.exe
+          cp /ucrt64/bin/zlib1.dll stage/zlib1.dll
+          cp src_assets/windows/assets/apps.json stage/assets/apps.json
+          cp -r src_assets/windows/assets/shaders/directx stage/assets/shaders/directx
+          cp LICENSE stage/LICENSE
+          cp NOTICE stage/NOTICE
+
+      - name: Extract verbatim SudoVDA driver files from Apollo v0.4.6 release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $apolloUrl = 'https://github.com/ClassicOldSong/Apollo/releases/download/v0.4.6/Apollo-0.4.6.exe'
+          Invoke-WebRequest -Uri $apolloUrl -OutFile 'Apollo-0.4.6.exe'
+          $apolloHash = (Get-FileHash -Algorithm SHA256 'Apollo-0.4.6.exe').Hash.ToLowerInvariant()
+          Write-Host "Downloaded Apollo-0.4.6.exe SHA-256: $apolloHash"
+
+          7z x 'Apollo-0.4.6.exe' -o'apollo-extracted' -y | Out-Null
+
+          $requiredDriverFiles = @(
+            'SudoVDA.dll',
+            'SudoVDA.inf',
+            'sudovda.cat',
+            'sudovda.cer',
+            'nefconc.exe'
+          )
+
+          foreach ($fileName in $requiredDriverFiles) {
+            $match = Get-ChildItem -Path 'apollo-extracted' -Recurse -File |
+              Where-Object { $_.Name -ieq $fileName } |
+              Select-Object -First 1
+            if (-not $match) {
+              throw "Required SudoVDA file '$fileName' not found in Apollo-0.4.6.exe"
+            }
+            Copy-Item -LiteralPath $match.FullName -Destination (Join-Path 'stage/drivers/sudovda' $fileName) -Force
+          }
+
+          # Verify byte-for-byte identity against upstream repo files (signature safety)
+          foreach ($repoChecked in @('SudoVDA.inf', 'sudovda.cat', 'sudovda.cer')) {
+            $repoHash = (Get-FileHash -Algorithm SHA256 (Join-Path 'src_assets/windows/drivers/sudovda' $repoChecked)).Hash.ToLowerInvariant()
+            $stageHash = (Get-FileHash -Algorithm SHA256 (Join-Path 'stage/drivers/sudovda' $repoChecked)).Hash.ToLowerInvariant()
+            Write-Host "Verify $repoChecked : repo=$repoHash stage=$stageHash"
+            if ($repoHash -ne $stageHash) {
+              throw "Signature integrity violation: $repoChecked differs from upstream Apollo v0.4.6!"
+            }
+          }
+
+          Get-ChildItem 'stage/drivers/sudovda' | Format-Table Name, Length
+
+      - name: Headless engine smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageDir = (Resolve-Path 'stage').Path
+          $exePath = Join-Path $stageDir 'linkpulse-engine.exe'
+
+          # Test 1: Refuses to start when LINKPULSE_CORE_TOKEN is missing
+          Write-Host '=== Smoke Test 1: Missing LINKPULSE_CORE_TOKEN must fail fast ==='
+          $tempDir1 = Join-Path $env:RUNNER_TEMP 'lp-smoke-notoken'
+          New-Item -ItemType Directory -Force -Path $tempDir1 | Out-Null
+          $psi1 = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi1.FileName = $exePath
+          $psi1.WorkingDirectory = $stageDir
+          $psi1.UseShellExecute = $false
+          $psi1.RedirectStandardOutput = $true
+          $psi1.RedirectStandardError = $true
+          $psi1.EnvironmentVariables.Remove('LINKPULSE_CORE_TOKEN')
+          $psi1.EnvironmentVariables['LINKPULSE_ENGINE_DATA_DIR'] = $tempDir1
+          $p1 = [System.Diagnostics.Process]::Start($psi1)
+          if (-not $p1.WaitForExit(15000)) {
+            $p1.Kill()
+            throw 'Engine did not exit promptly when LINKPULSE_CORE_TOKEN was missing'
+          }
+          Write-Host "Missing-token exit code: $($p1.ExitCode)"
+          if ($p1.ExitCode -eq 0) {
+            throw 'Engine unexpectedly exited 0 when LINKPULSE_CORE_TOKEN was missing'
+          }
+
+          # Test 2: Valid 256-bit Bearer token startup, handshake, auth & API verification
+          Write-Host '=== Smoke Test 2: Full loopback Bearer API smoke test ==='
+          $bytes = New-Object byte[] 32
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $token = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+
+          $tempDir2 = Join-Path $env:RUNNER_TEMP 'lp-smoke-ok'
+          New-Item -ItemType Directory -Force -Path $tempDir2 | Out-Null
+
+          $psi2 = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi2.FileName = $exePath
+          $psi2.WorkingDirectory = $stageDir
+          $psi2.UseShellExecute = $false
+          $psi2.RedirectStandardOutput = $true
+          $psi2.RedirectStandardError = $false
+          $psi2.EnvironmentVariables['LINKPULSE_CORE_TOKEN'] = $token
+          $psi2.EnvironmentVariables['LINKPULSE_ENGINE_DATA_DIR'] = $tempDir2
+
+          $p2 = [System.Diagnostics.Process]::Start($psi2)
+          $readyLine = $null
+          $drainTask = $null
+          $readTask = $null
+          $capturedLines = [System.Collections.Generic.List[string]]::new()
+          $deadline = [DateTime]::UtcNow.AddSeconds(60)
+
+          try {
+            while ([DateTime]::UtcNow -lt $deadline) {
+              if ($null -eq $readTask) {
+                $readTask = $p2.StandardOutput.ReadLineAsync()
+              }
+              $remainingMs = [Math]::Max(100, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+              if (-not $readTask.Wait([Math]::Min(1000, $remainingMs))) {
+                if ($p2.HasExited) {
+                  throw "Engine exited early with code $($p2.ExitCode) before LINKPULSE_CORE_READY"
+                }
+                continue
+              }
+              $line = $readTask.Result
+              $readTask = $null
+              if ($null -eq $line) {
+                throw "Engine stdout closed before LINKPULSE_CORE_READY (exited=$($p2.HasExited), code=$($p2.ExitCode))"
+              }
+              $capturedLines.Add($line)
+              Write-Host "[engine] $line"
+              if ($line.StartsWith('LINKPULSE_CORE_READY ')) {
+                $readyLine = $line.Substring('LINKPULSE_CORE_READY '.Length)
+                $drainTask = $p2.StandardOutput.ReadToEndAsync()
+                break
+              }
+            }
+
+            if (-not $readyLine) {
+              throw 'Timed out waiting for LINKPULSE_CORE_READY handshake line'
+            }
+
+            Write-Host "Parsed handshake JSON: $readyLine"
+            $ready = $readyLine | ConvertFrom-Json
+            if ($ready.scheme -ne 'http') { throw "Unexpected scheme: $($ready.scheme)" }
+            if ($ready.port -le 0 -or $ready.port -eq 47990) { throw "Unexpected ephemeral port: $($ready.port)" }
+            if ($ready.pid -ne $p2.Id) { throw "PID mismatch: ready=$($ready.pid) actual=$($p2.Id)" }
+            if ($ready.http_port -ne 48189) { throw "Unexpected http_port: $($ready.http_port)" }
+            if ($ready.https_port -ne 48184) { throw "Unexpected https_port: $($ready.https_port)" }
+            if ($ready.spki_sha256 -notmatch '^spki-[0-9a-f]{64}$') { throw "Invalid spki_sha256 format: $($ready.spki_sha256)" }
+            [System.IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'smoke-spki.txt'), $ready.spki_sha256, [System.Text.UTF8Encoding]::new($false))
+
+            # Verify port 47990 is NOT listening
+            $legacy47990 = Get-NetTCPConnection -LocalPort 47990 -State Listen -ErrorAction SilentlyContinue
+            if ($legacy47990) {
+              throw 'Legacy Web UI port 47990 is unexpectedly listening!'
+            }
+
+            $baseUrl = "http://127.0.0.1:$($ready.port)"
+            $http = [System.Net.Http.HttpClient]::new()
+            $http.Timeout = [TimeSpan]::FromSeconds(10)
+
+            # 2a. Unauthenticated /api/status -> 401
+            $rNoAuth = $http.GetAsync("$baseUrl/api/status").GetAwaiter().GetResult()
+            Write-Host "GET /api/status (no auth) -> HTTP $([int]$rNoAuth.StatusCode)"
+            if ([int]$rNoAuth.StatusCode -ne 401) { throw "Expected 401 without auth, got $([int]$rNoAuth.StatusCode)" }
+
+            # 2b. Wrong Bearer token -> 401
+            $reqBad = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/status")
+            $reqBad.Headers.Add('Authorization', 'Bearer 0000000000000000000000000000000000000000000000000000000000000000')
+            $rBadAuth = $http.SendAsync($reqBad).GetAwaiter().GetResult()
+            Write-Host "GET /api/status (wrong token) -> HTTP $([int]$rBadAuth.StatusCode)"
+            if ([int]$rBadAuth.StatusCode -ne 401) { throw "Expected 401 with wrong token, got $([int]$rBadAuth.StatusCode)" }
+
+            # 2c. Removed Web UI root / -> 404
+            $reqRoot = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/")
+            $reqRoot.Headers.Add('Authorization', "Bearer $token")
+            $rRoot = $http.SendAsync($reqRoot).GetAwaiter().GetResult()
+            Write-Host "GET / (removed Web UI) -> HTTP $([int]$rRoot.StatusCode)"
+            if ([int]$rRoot.StatusCode -ne 404) { throw "Expected 404 for removed Web UI /, got $([int]$rRoot.StatusCode)" }
+
+            # 2d. Authenticated GET /api/status -> 200 JSON
+            $reqStatus = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/status")
+            $reqStatus.Headers.Add('Authorization', "Bearer $token")
+            $rStatus = $http.SendAsync($reqStatus).GetAwaiter().GetResult()
+            $statusBody = $rStatus.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            Write-Host "GET /api/status (valid token) -> HTTP $([int]$rStatus.StatusCode)"
+            Write-Host "STATUS_JSON=$statusBody"
+            if ([int]$rStatus.StatusCode -ne 200) { throw "Expected 200 for /api/status, got $([int]$rStatus.StatusCode)" }
+
+            $statusJson = $statusBody | ConvertFrom-Json
+            if (-not $statusJson.status) { throw '/api/status status != true' }
+            if ($statusJson.platform -ne 'windows') { throw "Unexpected platform: $($statusJson.platform)" }
+            if ($statusJson.spki_sha256 -ne $ready.spki_sha256) { throw 'spki_sha256 mismatch between handshake and /api/status' }
+            if ($statusJson.http_port -ne 48189) { throw "Unexpected status http_port: $($statusJson.http_port)" }
+            if ($statusJson.https_port -ne 48184) { throw "Unexpected status https_port: $($statusJson.https_port)" }
+            if ($statusJson.rtsp_port -ne 48210) { throw "Unexpected status rtsp_port: $($statusJson.rtsp_port)" }
+            if ($statusJson.video_port -ne 48198) { throw "Unexpected status video_port: $($statusJson.video_port)" }
+            if ($statusJson.control_port -ne 48199) { throw "Unexpected status control_port: $($statusJson.control_port)" }
+            if ($statusJson.audio_port -ne 48200) { throw "Unexpected status audio_port: $($statusJson.audio_port)" }
+            if ($statusJson.active_sessions -ne 0) { throw "Expected 0 active sessions, got $($statusJson.active_sessions)" }
+            if ($null -eq $statusJson.encoders) { throw 'Missing encoders object in /api/status' }
+
+            # 2e. Authenticated GET /api/clients/list -> 200
+            $reqClients = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/clients/list")
+            $reqClients.Headers.Add('Authorization', "Bearer $token")
+            $rClients = $http.SendAsync($reqClients).GetAwaiter().GetResult()
+            $clientsBody = $rClients.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            Write-Host "GET /api/clients/list -> HTTP $([int]$rClients.StatusCode) $clientsBody"
+            if ([int]$rClients.StatusCode -ne 200) { throw "Expected 200 for /api/clients/list" }
+
+            # 2f. Authenticated POST /api/otp -> 200
+            $reqOtp = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/otp")
+            $reqOtp.Headers.Add('Authorization', "Bearer $token")
+            $reqOtp.Content = [System.Net.Http.StringContent]::new('{"passphrase":"smokepass","deviceName":"CI-Smoke"}', [System.Text.Encoding]::UTF8, 'application/json')
+            $rOtp = $http.SendAsync($reqOtp).GetAwaiter().GetResult()
+            $otpBody = $rOtp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            Write-Host "POST /api/otp -> HTTP $([int]$rOtp.StatusCode) $otpBody"
+            if ([int]$rOtp.StatusCode -ne 200) { throw "Expected 200 for /api/otp" }
+            $otpJson = $otpBody | ConvertFrom-Json
+            if (-not $otpJson.status -or [string]::IsNullOrEmpty($otpJson.otp)) { throw "Invalid OTP response: $otpBody" }
+
+            # 2g. Verify no config written inside stage/ (must be in LINKPULSE_ENGINE_DATA_DIR)
+            if (Test-Path (Join-Path $stageDir 'config')) {
+              throw 'Engine wrote to stage/config instead of LINKPULSE_ENGINE_DATA_DIR!'
+            }
+            if (-not (Test-Path (Join-Path $tempDir2 'credentials/cacert.pem'))) {
+              throw 'Expected credentials/cacert.pem inside LINKPULSE_ENGINE_DATA_DIR!'
+            }
+
+            # 2h. Authenticated POST /api/quit -> 200 and clean exit
+            $reqQuit = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/quit")
+            $reqQuit.Headers.Add('Authorization', "Bearer $token")
+            $rQuit = $http.SendAsync($reqQuit).GetAwaiter().GetResult()
+            $quitBody = $rQuit.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            Write-Host "POST /api/quit -> HTTP $([int]$rQuit.StatusCode) $quitBody"
+            if ([int]$rQuit.StatusCode -ne 200) { throw "Expected 200 for /api/quit" }
+
+            if (-not $p2.WaitForExit(15000)) {
+              $p2.Kill()
+              throw 'Engine did not exit cleanly after POST /api/quit'
+            }
+            Write-Host "Clean shutdown exit code: $($p2.ExitCode)"
+            if ($p2.ExitCode -ne 0) {
+              throw "Expected exit code 0 after POST /api/quit, got $($p2.ExitCode)"
+            }
+          } finally {
+            if (-not $p2.HasExited) {
+              $p2.Kill()
+            }
+          }
+
+      - name: Cross-verify SPKI SHA-256 with OpenSSL
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          TEMP_DIR="$(cygpath "${RUNNER_TEMP}")"
+          CERT_PATH="${TEMP_DIR}/lp-smoke-ok/credentials/cacert.pem"
+          REPORTED="$(tr -d '\r\n' < "${TEMP_DIR}/smoke-spki.txt")"
+          EXPECTED="spki-$(openssl x509 -in "${CERT_PATH}" -pubkey -noout | openssl pkey -pubin -outform der | sha256sum | awk '{print $1}')"
+          echo "Engine reported SPKI SHA-256 : ${REPORTED}"
+          echo "OpenSSL computed SPKI SHA-256: ${EXPECTED}"
+          if [[ "${REPORTED}" != "${EXPECTED}" ]]; then
+            echo "ERROR: SPKI SHA-256 mismatch!"
+            exit 1
+          fi
+
+      - name: Generate SHA256SUMS.txt and package linkpulse-engine-win-x64.zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageDir = (Resolve-Path 'stage').Path
+          $files = Get-ChildItem -Path $stageDir -Recurse -File | Sort-Object FullName
+          $sumLines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant()
+            $rel = $f.FullName.Substring($stageDir.Length + 1).Replace('\', '/')
+            "$hash  $rel"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $stageDir 'SHA256SUMS.txt'), $sumLines, [System.Text.UTF8Encoding]::new($false))
+          Get-Content (Join-Path $stageDir 'SHA256SUMS.txt')
+
+          if (Test-Path 'linkpulse-engine-win-x64.zip') {
+            Remove-Item 'linkpulse-engine-win-x64.zip' -Force
+          }
+          Compress-Archive -Path "$stageDir\*" -DestinationPath 'linkpulse-engine-win-x64.zip' -CompressionLevel Optimal
+
+          $zipHash = (Get-FileHash -Algorithm SHA256 'linkpulse-engine-win-x64.zip').Hash.ToLowerInvariant()
+          $zipLine = "$zipHash  linkpulse-engine-win-x64.zip"
+          [System.IO.File]::WriteAllText('linkpulse-engine-win-x64.zip.sha256', "$zipLine`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host "ZIP_SHA256=$zipHash"
+          Get-Item 'linkpulse-engine-win-x64.zip' | Select-Object Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkpulse-engine-win-x64
+          path: |
+            linkpulse-engine-win-x64.zip
+            linkpulse-engine-win-x64.zip.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $zipHash = (Get-Content 'linkpulse-engine-win-x64.zip.sha256' -Raw).Trim()
+          $notesLines = @(
+            'LinkPulse de-shelled headless Windows streaming engine (x64, GPL-3.0-only, based on ClassicOldSong/Apollo v0.4.6).'
+            ''
+            '### Checksum'
+            '```text'
+            $zipHash
+            '```'
+            ''
+            '### Contents'
+            '- `linkpulse-engine.exe` (headless, zero Web UI / tray / shortcuts, base port 48189, loopback ephemeral Bearer API)'
+            '- `zlib1.dll`'
+            '- `assets/apps.json` (minimal Desktop-only)'
+            '- `assets/shaders/directx/`'
+            '- `drivers/sudovda/` (verbatim unmodified SudoVDA 5 files from Apollo v0.4.6)'
+            '- `LICENSE`, `NOTICE`, `SHA256SUMS.txt`'
+          )
+          $notes = $notesLines -join "`n"
+
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          [System.IO.File]::WriteAllText($notesFile, $notes, [System.Text.UTF8Encoding]::new($false))
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag linkpulse-engine-win-x64.zip linkpulse-engine-win-x64.zip.sha256 --clobber
+            gh release edit $tag --notes-file $notesFile
+          } else {
+            gh release create $tag linkpulse-engine-win-x64.zip linkpulse-engine-win-x64.zip.sha256 `
+              --title "LinkPulse Windows Engine $tag" `
+              --notes-file $notesFile
+          }

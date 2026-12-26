@@ -6,12 +6,12 @@ include_guard(GLOBAL)
 set(BOOST_VERSION "1.88.0")
 set(BOOST_COMPONENTS
         filesystem
-        locale
         log
         program_options
-        system
 )
-# system is not used by Sunshine, but by Simple-Web-Server, added here for convenience
+if(UNIX AND NOT APPLE)
+    list(APPEND BOOST_COMPONENTS locale)
+endif()
 
 # algorithm, preprocessor, scope, and uuid are not used by Sunshine, but by libdisplaydevice, added here for convenience
 if(WIN32)
@@ -30,8 +30,19 @@ endif()
 if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.30")
     cmake_policy(SET CMP0167 NEW)  # Get BoostConfig.cmake from upstream
 endif()
-find_package(Boost CONFIG ${BOOST_VERSION} EXACT COMPONENTS ${BOOST_COMPONENTS})
-if(NOT Boost_FOUND)
+find_package(Boost ${BOOST_VERSION} CONFIG COMPONENTS ${BOOST_COMPONENTS})
+if(Boost_FOUND)
+    set(SUNSHINE_BOOST_ALREADY_FOUND TRUE)
+    if(NOT TARGET Boost::system)
+        add_library(Boost::system INTERFACE IMPORTED)
+    endif()
+    if(NOT TARGET Boost::boost)
+        add_library(Boost::boost INTERFACE IMPORTED)
+        if(TARGET Boost::headers)
+            target_link_libraries(Boost::boost INTERFACE Boost::headers)
+        endif()
+    endif()
+else()
     message(STATUS "Boost v${BOOST_VERSION} package not found in the system. Falling back to FetchContent.")
     include(FetchContent)
 

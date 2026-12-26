@@ -1,6 +1,6 @@
 /**
  * @file src/platform/windows/windows.rc
- * @brief Windows resource file.
+ * @brief Windows resource file for LinkPulse Headless Streaming Engine.
  */
 #include "winver.h"
 
@@ -18,27 +18,20 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName",      TOSTRING(PROJECT_VENDOR)
-            VALUE "FileDescription",  TOSTRING(PROJECT_NAME)
+            VALUE "CompanyName",      "LinkPulse"
+            VALUE "FileDescription",  "LinkPulse Headless Streaming Engine"
             VALUE "FileVersion",      TOSTRING(PROJECT_VERSION)
-            VALUE "InternalName",     TOSTRING(PROJECT_NAME)
-            VALUE "ProductName",      TOSTRING(PROJECT_NAME)
+            VALUE "InternalName",     "linkpulse-engine"
+            VALUE "OriginalFilename", "linkpulse-engine.exe"
+            VALUE "ProductName",      "LinkPulse"
             VALUE "ProductVersion",   TOSTRING(PROJECT_VERSION)
-            VALUE "LegalCopyright",   "https://raw.githubusercontent.com/ClassicOldSong/Apollo/master/LICENSE"
+            VALUE "LegalCopyright",   "GPL-3.0-only. Modified from ClassicOldSong/Apollo (v0.4.6) and LizardByte/Sunshine."
         END
     END
 
     BLOCK "VarFileInfo"
     BEGIN
-        /* The following line should only be modified for localized versions.     */
-        /* It consists of any number of WORD,WORD pairs, with each pair           */
-        /* describing a language,codepage combination supported by the file.      */
-        /*                                                                        */
-        /* For example, a file might have values "0x409,1252" indicating that it  */
-        /* supports English language (0x409) in the Windows ANSI codepage (1252). */
-
         VALUE "Translation", 0x409, 1252
-
     END
 END
 SuperDuperAmazing   ICON    DISCARDABLE    PROJECT_ICON_PATH

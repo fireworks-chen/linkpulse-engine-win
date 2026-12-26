@@ -1,3 +1,14 @@
+LinkPulse Windows Streaming Engine (linkpulse-engine.exe)
+Licensed under GPL-3.0-only (see LICENSE).
+
+This repository is a minimal headless derivative of:
+- ClassicOldSong/Apollo (tag v0.4.6): https://github.com/ClassicOldSong/Apollo
+- LizardByte/Sunshine: https://github.com/LizardByte/Sunshine
+
+Bundled SudoVDA virtual display driver binaries (SudoVDA.dll, SudoVDA.inf,
+sudovda.cat, sudovda.cer, nefconc.exe) are redistributed verbatim and unmodified
+from the official Apollo v0.4.6 release to preserve their code signatures.
+
 ©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.

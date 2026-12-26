@@ -4,20 +4,17 @@ cmake_minimum_required(VERSION 3.20)
 # `cmake_path(CONVERT ... TO_NATIVE_PATH_LIST ...)` requires 3.20
 # todo - set this conditionally
 
-project(Apollo VERSION 0.0.0
-        DESCRIPTION "Self-hosted game stream host for Artemis"
-        HOMEPAGE_URL "https://github.com/ClassicOldSong/Apollo")
+project(LinkPulseEngine VERSION 0.1.0
+        DESCRIPTION "LinkPulse de-shelled headless Windows streaming engine (GPL-3.0, based on Apollo)"
+        HOMEPAGE_URL "https://github.com/fireworks-chen/linkpulse-engine-win")
 
 set(PROJECT_LICENSE "GPL-3.0-only")
 
-set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
+set(PROJECT_FQDN "io.linkpulse.engine")
 
-set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Artemis")  # must be <= 35 characters
+set(PROJECT_BRIEF_DESCRIPTION "LinkPulse streaming engine")  # must be <= 35 characters
 
-set(PROJECT_LONG_DESCRIPTION "Offering low latency, cloud gaming server capabilities with support for AMD, Intel, \
-and Nvidia GPUs for hardware encoding. Software encoding is also available. You can connect to Apollo from any \
-Artemis client on a variety of devices. A web UI is provided to allow configuration, and client pairing, from \
-your favorite web browser. Pair from the local server or any mobile device.")
+set(PROJECT_LONG_DESCRIPTION "Headless de-shelled Windows streaming engine for LinkPulse, based on ClassicOldSong/Apollo (v0.4.6) and LizardByte/Sunshine under GPL-3.0-only.")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to 'Release' as none was specified.")
@@ -63,4 +60,6 @@ include(${CMAKE_MODULE_PATH}/compile_definitions/common.cmake)
 include(${CMAKE_MODULE_PATH}/targets/common.cmake)
 
 # packaging
-include(${CMAKE_MODULE_PATH}/packaging/common.cmake)
+if(SUNSHINE_ENABLE_CPACK)
+    include(${CMAKE_MODULE_PATH}/packaging/common.cmake)
+endif()
