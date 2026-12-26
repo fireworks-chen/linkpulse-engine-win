@@ -368,12 +368,6 @@ int main(int argc, char *argv[]) {
 
   if (http::init()) {
     BOOST_LOG(fatal) << "HTTP interface failed to initialize"sv;
-
-#ifdef _WIN32
-    BOOST_LOG(fatal) << "To relaunch Apollo successfully, use the shortcut in the Start Menu. Do not run sunshine.exe manually."sv;
-    std::this_thread::sleep_for(10s);
-#endif
-
     return -1;
   }
 

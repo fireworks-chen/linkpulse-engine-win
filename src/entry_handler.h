@@ -13,22 +13,6 @@
 #include "thread_safe.h"
 
 /**
- * @brief Launch the Web UI.
- * @examples
- * launch_ui();
- * @examples_end
- */
-void launch_ui();
-
-/**
- * @brief Launch the Web UI at a specific endpoint.
- * @examples
- * launch_ui_with_path("/pin");
- * @examples_end
- */
-void launch_ui_with_path(std::string path);
-
-/**
  * @brief Functions for handling command line arguments.
  */
 namespace args {
@@ -110,33 +94,4 @@ void log_publisher_data();
  * @return `true` if GameStream is enabled, `false` otherwise.
  */
 bool is_gamestream_enabled();
-
-/**
- * @brief Namespace for controlling the Sunshine service model on Windows.
- */
-namespace service_ctrl {
-  /**
-   * @brief Check if the service is running.
-   * @examples
-   * is_service_running();
-   * @examples_end
-   */
-  bool is_service_running();
-
-  /**
-   * @brief Start the service and wait for startup to complete.
-   * @examples
-   * start_service();
-   * @examples_end
-   */
-  bool start_service();
-
-  /**
-   * @brief Wait for the UI to be ready after Sunshine startup.
-   * @examples
-   * wait_for_ui_ready();
-   * @examples_end
-   */
-  bool wait_for_ui_ready();
-}  // namespace service_ctrl
 #endif
