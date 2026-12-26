@@ -12,6 +12,7 @@ extern "C" {
 // standard includes
 #include <array>
 #include <cctype>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -30,6 +31,10 @@ extern "C" {
 #include "stream.h"
 #include "sync.h"
 #include "video.h"
+
+#ifdef _WIN32
+  #include "platform/windows/misc.h"
+#endif
 
 namespace asio = boost::asio;
 
@@ -546,19 +551,30 @@ namespace rtsp_stream {
      * @examples_end
      */
     void clear(bool all = true) {
-      auto lg = _session_slots.lock();
+      bool transitioned_to_idle = false;
+      {
+        auto lg = _session_slots.lock();
+        bool had_sessions = !_session_slots->empty();
 
-      for (auto i = _session_slots->begin(); i != _session_slots->end();) {
-        auto &slot = *(*i);
-        if (all || stream::session::state(slot) == stream::session::state_e::STOPPING) {
-          stream::session::stop(slot);
-          stream::session::join(slot);
+        for (auto i = _session_slots->begin(); i != _session_slots->end();) {
+          auto &slot = *(*i);
+          if (all || stream::session::state(slot) == stream::session::state_e::STOPPING) {
+            stream::session::stop(slot);
+            stream::session::join(slot);
 
-          i = _session_slots->erase(i);
-        } else {
-          i++;
+            i = _session_slots->erase(i);
+          } else {
+            i++;
+          }
         }
+
+        transitioned_to_idle = had_sessions && _session_slots->empty();
       }
+#ifdef _WIN32
+      if (transitioned_to_idle) {
+        schedule_idle_trim();
+      }
+#endif
     }
 
     /**
@@ -566,8 +582,18 @@ namespace rtsp_stream {
      * @param session The session to remove.
      */
     void remove(const std::shared_ptr<stream::session_t> &session) {
-      auto lg = _session_slots.lock();
-      _session_slots->erase(session);
+      bool transitioned_to_idle = false;
+      {
+        auto lg = _session_slots.lock();
+        bool had_sessions = !_session_slots->empty();
+        _session_slots->erase(session);
+        transitioned_to_idle = had_sessions && _session_slots->empty();
+      }
+#ifdef _WIN32
+      if (transitioned_to_idle) {
+        schedule_idle_trim();
+      }
+#endif
     }
 
     /**
@@ -575,10 +601,43 @@ namespace rtsp_stream {
      * @param session The session to insert.
      */
     void insert(const std::shared_ptr<stream::session_t> &session) {
+#ifdef _WIN32
+      cancel_idle_trim();
+#endif
       auto lg = _session_slots.lock();
       _session_slots->emplace(session);
       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
     }
+
+#ifdef _WIN32
+    void cancel_idle_trim() {
+      std::lock_guard lg(idle_trim_mutex);
+      if (idle_trim_task_id) {
+        task_pool.cancel(idle_trim_task_id);
+        idle_trim_task_id = nullptr;
+      }
+    }
+
+    void schedule_idle_trim() {
+      if (mail::man && mail::man->event<bool>(mail::shutdown)->peek()) {
+        return;
+      }
+      std::lock_guard lg(idle_trim_mutex);
+      if (idle_trim_task_id) {
+        task_pool.cancel(idle_trim_task_id);
+        idle_trim_task_id = nullptr;
+      }
+      idle_trim_task_id = task_pool.pushDelayed([this]() {
+        {
+          std::lock_guard inner_lg(idle_trim_mutex);
+          idle_trim_task_id = nullptr;
+        }
+        if (session_count() == 0) {
+          platf::trim_working_set();
+        }
+      }, 30s).task_id;
+    }
+#endif
 
     /**
      * @brief Runs an iteration of the RTSP server loop
@@ -597,6 +656,9 @@ namespace rtsp_stream {
      * @brief Stop the RTSP server.
      */
     void stop() {
+#ifdef _WIN32
+      cancel_idle_trim();
+#endif
       acceptor.close();
       io_context.stop();
       clear();
@@ -637,6 +699,10 @@ namespace rtsp_stream {
     boost::asio::steady_timer raised_timer {io_context};
 
     std::shared_ptr<socket_t> next_socket;
+#ifdef _WIN32
+    std::mutex idle_trim_mutex;
+    task_pool_util::TaskPool::task_id_t idle_trim_task_id {nullptr};
+#endif
   };
 
   rtsp_server_t server {};
@@ -1197,6 +1263,10 @@ namespace rtsp_stream {
 
       return;
     }
+
+#ifdef _WIN32
+    server.schedule_idle_trim();
+#endif
 
     std::thread rtsp_thread {[&shutdown_event] {
       auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);

@@ -42,6 +42,7 @@
 #undef NTDDI_VERSION
 #define NTDDI_VERSION NTDDI_WIN10
 #include <Shlwapi.h>
+#include <dxgi.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 
@@ -49,6 +50,7 @@
 #include "misc.h"
 #include "utils.h"
 #include "nvprefs/nvprefs_interface.h"
+#include "src/config.h"
 #include "src/entry_handler.h"
 #include "src/globals.h"
 #include "src/logging.h"
@@ -147,6 +149,59 @@ namespace platf {
     }
 
     return std::filesystem::path {L"C:\\ProgramData\\LinkPulse\\engine"};
+  }
+
+  std::string get_gpu_adapter_name() {
+    IDXGIFactory1 *factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_IDXGIFactory1, reinterpret_cast<void **>(&factory))) || !factory) {
+      return {};
+    }
+
+    auto release_factory = util::fail_guard([factory]() {
+      factory->Release();
+    });
+
+    std::wstring configured = from_utf8(config::video.adapter_name);
+    std::string first_any;
+    std::string first_hardware;
+
+    IDXGIAdapter1 *adapter = nullptr;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+      DXGI_ADAPTER_DESC1 desc {};
+      HRESULT hr = adapter->GetDesc1(&desc);
+      adapter->Release();
+      adapter = nullptr;
+      if (FAILED(hr)) {
+        continue;
+      }
+
+      std::wstring wname(desc.Description);
+      std::string name = to_utf8(wname);
+      if (!configured.empty() && wname == configured) {
+        return name;
+      }
+      if (first_any.empty()) {
+        first_any = name;
+      }
+      if (first_hardware.empty() && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+        first_hardware = name;
+      }
+    }
+
+    return !first_hardware.empty() ? first_hardware : first_any;
+  }
+
+  void trim_working_set() {
+    if (SetProcessWorkingSetSizeEx(
+          GetCurrentProcess(),
+          static_cast<SIZE_T>(-1),
+          static_cast<SIZE_T>(-1),
+          0
+        )) {
+      BOOST_LOG(debug) << "Trimmed idle process working set"sv;
+    } else {
+      BOOST_LOG(debug) << "SetProcessWorkingSetSizeEx failed: "sv << GetLastError();
+    }
   }
 
   std::string from_sockaddr(const sockaddr *const socket_address) {

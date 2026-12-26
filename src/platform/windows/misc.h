@@ -6,6 +6,7 @@
 
 // standard includes
 #include <chrono>
+#include <string>
 #include <string_view>
 
 // platform includes
@@ -15,6 +16,9 @@
 namespace platf {
   void print_status(const std::string_view &prefix, HRESULT status);
   HDESK syncThreadDesktop();
+
+  std::string get_gpu_adapter_name();
+  void trim_working_set();
 
   int64_t qpc_counter();
 

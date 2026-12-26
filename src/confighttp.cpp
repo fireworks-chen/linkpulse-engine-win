@@ -38,9 +38,11 @@
 #include "rtsp.h"
 #include "stream.h"
 #include "utility.h"
+#include "video.h"
 
 #ifdef _WIN32
   #include <windows.h>
+  #include "platform/windows/misc.h"
   #include "platform/windows/utils.h"
 #else
   #include <unistd.h>
@@ -190,6 +192,22 @@ namespace confighttp {
       }
       print_req(request);
 
+      auto enc = video::get_encoder_status();
+      auto active_uuids = rtsp_stream::get_all_session_uuids();
+      nlohmann::json active_uuids_json = nlohmann::json::array();
+      for (const auto &uuid : active_uuids) {
+        active_uuids_json.push_back(uuid);
+      }
+
+      bool vdisplay_ready = false;
+      int vdisplay_status = -1;
+      std::string gpu_adapter;
+#ifdef _WIN32
+      vdisplay_ready = (proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK);
+      vdisplay_status = static_cast<int>(proc::vDisplayDriverStatus);
+      gpu_adapter = platf::get_gpu_adapter_name();
+#endif
+
       nlohmann::json output {
         {"status", true},
         {"platform", SUNSHINE_PLATFORM},
@@ -198,7 +216,21 @@ namespace confighttp {
         {"host_uuid", http::unique_id},
         {"host_name", config::nvhttp.sunshine_name},
         {"spki_sha256", http::cert_spki_sha256},
+        {"vdisplay_ready", vdisplay_ready},
+        {"vdisplay_status", vdisplay_status},
+        {"gpu_adapter", gpu_adapter},
+        {"encoder", enc.name},
+        {"encoders", {
+          {"h264", enc.h264},
+          {"hevc", enc.hevc},
+          {"hevc_10bit", enc.hevc_10bit},
+          {"av1", enc.av1},
+          {"av1_10bit", enc.av1_10bit},
+          {"yuv444", enc.yuv444},
+        }},
         {"active_sessions", rtsp_stream::session_count()},
+        {"active_session_uuids", active_uuids_json},
+        {"running_app_uuid", proc::proc.get_running_app_uuid()},
         {"http_port", net::map_port(nvhttp::PORT_HTTP)},
         {"https_port", net::map_port(nvhttp::PORT_HTTPS)},
         {"rtsp_port", net::map_port(rtsp_stream::RTSP_SETUP_PORT)},

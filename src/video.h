@@ -355,6 +355,21 @@ namespace video {
    */
   bool allow_encoder_probing();
 
+  struct encoder_status_t {
+    std::string name;
+    bool h264 {false};
+    bool hevc {false};
+    bool hevc_10bit {false};
+    bool av1 {false};
+    bool av1_10bit {false};
+    bool yuv444 {false};
+  };
+
+  /**
+   * @brief Get the capabilities of the currently probed encoder.
+   */
+  encoder_status_t get_encoder_status();
+
   /**
    * @brief Probe encoders and select the preferred encoder.
    * This is called once at startup and each time a stream is launched to

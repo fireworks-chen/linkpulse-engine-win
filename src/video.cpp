@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bitset>
 #include <list>
+#include <mutex>
 #include <thread>
 
 // lib includes
@@ -1041,6 +1042,8 @@ namespace video {
   };
 
   static encoder_t *chosen_encoder;
+  static std::mutex encoder_status_mutex;
+  static encoder_status_t cached_encoder_status {"none", false, false, false, false, false, false};
   int active_hevc_mode;
   int active_av1_mode;
   bool last_encoder_probe_supported_ref_frames_invalidation = false;
@@ -2811,6 +2814,10 @@ namespace video {
     }
 
     if (chosen_encoder == nullptr) {
+      {
+        std::lock_guard lg(encoder_status_mutex);
+        cached_encoder_status = encoder_status_t {"none", false, false, false, false, false, false};
+      }
       const auto output_name {display_device::map_output_name(config::video.output_name)};
       BOOST_LOG(fatal) << "Unable to find display or encoder during startup."sv;
       if (!config::video.adapter_name.empty() || !output_name.empty()) {
@@ -2873,7 +2880,26 @@ namespace video {
       active_av1_mode = encoder.av1[encoder_t::PASSED] ? (encoder.av1[encoder_t::DYNAMIC_RANGE] ? 3 : 2) : 1;
     }
 
+    {
+      std::lock_guard lg(encoder_status_mutex);
+      cached_encoder_status.name = std::string(encoder.name);
+      cached_encoder_status.h264 = encoder.h264[encoder_t::PASSED];
+      cached_encoder_status.hevc = encoder.hevc[encoder_t::PASSED] && active_hevc_mode != 1;
+      cached_encoder_status.hevc_10bit = cached_encoder_status.hevc && encoder.hevc[encoder_t::DYNAMIC_RANGE];
+      cached_encoder_status.av1 = encoder.av1[encoder_t::PASSED] && active_av1_mode != 1;
+      cached_encoder_status.av1_10bit = cached_encoder_status.av1 && encoder.av1[encoder_t::DYNAMIC_RANGE];
+      cached_encoder_status.yuv444 =
+        last_encoder_probe_supported_yuv444_for_codec[0] ||
+        last_encoder_probe_supported_yuv444_for_codec[1] ||
+        last_encoder_probe_supported_yuv444_for_codec[2];
+    }
+
     return 0;
+  }
+
+  encoder_status_t get_encoder_status() {
+    std::lock_guard lg(encoder_status_mutex);
+    return cached_encoder_status;
   }
 
   // Linux only declaration
