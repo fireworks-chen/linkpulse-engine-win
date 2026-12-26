@@ -81,7 +81,7 @@ namespace proc {
   class deinit_t: public platf::deinit_t {
   public:
     ~deinit_t() {
-      proc.terminate();
+      proc.terminate(false, false);
     }
   };
 

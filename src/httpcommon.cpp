@@ -42,6 +42,7 @@ namespace http {
   std::string unique_id;
   uuid_util::uuid_t uuid;
   net::net_e origin_web_ui_allowed;
+  std::string cert_spki_sha256;
 
   int init() {
     bool clean_slate = config::sunshine.flags[config::flag::FRESH_STATE];
@@ -59,11 +60,15 @@ namespace http {
         create_creds(config::nvhttp.pkey, config::nvhttp.cert)) {
       return -1;
     }
-    if (!user_creds_exist(config::sunshine.credentials_file)) {
-      BOOST_LOG(info) << "Open the Web UI to set your new username and password and getting started";
-    } else if (reload_user_creds(config::sunshine.credentials_file)) {
+
+    auto cert_pem = file_handler::read_file(config::nvhttp.cert.c_str());
+    auto cert_x509 = crypto::x509(cert_pem);
+    cert_spki_sha256 = crypto::spki_sha256(cert_x509);
+    if (cert_spki_sha256.empty()) {
+      BOOST_LOG(error) << "Failed to compute SPKI SHA-256 fingerprint for host certificate"sv;
       return -1;
     }
+
     return 0;
   }
 

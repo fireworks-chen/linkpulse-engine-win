@@ -31,5 +31,6 @@ namespace http {
   extern std::string unique_id;
   extern uuid_util::uuid_t uuid;
   extern net::net_e origin_web_ui_allowed;
+  extern std::string cert_spki_sha256;
 
 }  // namespace http

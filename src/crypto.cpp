@@ -2,6 +2,9 @@
  * @file src/crypto.cpp
  * @brief Definitions for cryptography functions.
  */
+// standard includes
+#include <vector>
+
 // lib includes
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
@@ -11,6 +14,7 @@
 
 namespace crypto {
   using asn1_string_t = util::safe_ptr<ASN1_STRING, ASN1_STRING_free>;
+  using x509_name_t = util::safe_ptr<X509_NAME, X509_NAME_free>;
 
   cert_chain_t::cert_chain_t():
       _certs {}, _cert_ctx { X509_STORE_CTX_new() } {
@@ -387,7 +391,51 @@ namespace crypto {
     const ASN1_BIT_STRING *asn1 = nullptr;
     X509_get0_signature(&asn1, nullptr, x.get());
 
-    return {(const char *) asn1->data, (std::size_t) asn1->length};
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+    const auto length = ASN1_STRING_get_length(asn1);
+#else
+    const auto length = static_cast<std::size_t>(ASN1_STRING_length(asn1));
+#endif
+    return {reinterpret_cast<const char *>(ASN1_STRING_get0_data(asn1)), length};
+  }
+
+  std::string spki_sha256(const x509_t &x) {
+    if (!x) {
+      return {};
+    }
+
+    const X509_PUBKEY *pubkey = X509_get_X509_PUBKEY(x.get());
+    if (!pubkey) {
+      return {};
+    }
+
+    int len = i2d_X509_PUBKEY(pubkey, nullptr);
+    if (len <= 0) {
+      return {};
+    }
+
+    std::vector<unsigned char> der(static_cast<std::size_t>(len));
+    unsigned char *ptr = der.data();
+    if (i2d_X509_PUBKEY(pubkey, &ptr) != len) {
+      return {};
+    }
+
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    unsigned int digest_len = 0;
+    if (EVP_Digest(der.data(), der.size(), digest, &digest_len, EVP_sha256(), nullptr) != 1 ||
+        digest_len != SHA256_DIGEST_LENGTH) {
+      return {};
+    }
+
+    static constexpr char hex_chars[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(5 + SHA256_DIGEST_LENGTH * 2);
+    result.append("spki-");
+    for (unsigned char byte : digest) {
+      result.push_back(hex_chars[byte >> 4]);
+      result.push_back(hex_chars[byte & 0x0F]);
+    }
+    return result;
   }
 
   std::string rand(std::size_t bytes) {
@@ -457,10 +505,11 @@ namespace crypto {
 
     X509_set_pubkey(x509.get(), pkey.get());
 
-    auto name = X509_get_subject_name(x509.get());
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const std::uint8_t *) cn.data(), cn.size(), -1, 0);
+    x509_name_t name {X509_NAME_new()};
+    X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, reinterpret_cast<const std::uint8_t *>(cn.data()), static_cast<int>(cn.size()), -1, 0);
 
-    X509_set_issuer_name(x509.get(), name);
+    X509_set_subject_name(x509.get(), name.get());
+    X509_set_issuer_name(x509.get(), name.get());
     X509_sign(x509.get(), pkey.get(), EVP_sha256());
 
     return {pem(x509), pem(pkey)};

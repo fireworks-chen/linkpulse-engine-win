@@ -130,6 +130,7 @@ namespace crypto {
   creds_t gen_creds(const std::string_view &cn, std::uint32_t key_bits);
 
   std::string_view signature(const x509_t &x);
+  std::string spki_sha256(const x509_t &x);
 
   std::string rand(std::size_t bytes);
   std::string rand_alphabet(std::size_t bytes, const std::string_view &alphabet = std::string_view {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!%&()=-"});

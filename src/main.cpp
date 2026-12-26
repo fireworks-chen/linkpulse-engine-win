@@ -159,6 +159,11 @@ int main(int argc, char *argv[]) {
     return fn->second(argv[0], config::sunshine.cmd.argc, config::sunshine.cmd.argv);
   }
 
+  if (confighttp::load_core_token().empty()) {
+    BOOST_LOG(fatal) << "LINKPULSE_CORE_TOKEN environment variable is missing or shorter than 32 characters; refusing to start"sv;
+    return 2;
+  }
+
   // Adding guard here first as it also performs recovery after crash,
   // otherwise people could theoretically end up without display output.
   // It also should be destroyed before forced shutdown to expedite the cleanup.
@@ -272,7 +277,7 @@ int main(int argc, char *argv[]) {
       lifetime::debug_trap();
     };
 
-    proc::proc.terminate();
+    proc::proc.terminate(false, false);
 
     force_shutdown = task_pool.pushDelayed(task, 10s).task_id;
 
