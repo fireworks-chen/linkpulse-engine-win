@@ -42,6 +42,8 @@
 #undef NTDDI_VERSION
 #define NTDDI_VERSION NTDDI_WIN10
 #include <Shlwapi.h>
+#include <knownfolders.h>
+#include <shlobj.h>
 
 // local includes
 #include "misc.h"
@@ -127,9 +129,24 @@ namespace platf {
   decltype(WlanSetInterface) *fn_WlanSetInterface = nullptr;
 
   std::filesystem::path appdata() {
-    WCHAR sunshine_path[MAX_PATH];
-    GetModuleFileNameW(NULL, sunshine_path, _countof(sunshine_path));
-    return std::filesystem::path {sunshine_path}.remove_filename() / L"config"sv;
+    DWORD env_len = GetEnvironmentVariableW(L"LINKPULSE_ENGINE_DATA_DIR", nullptr, 0);
+    if (env_len > 1) {
+      std::wstring env_dir(env_len, L'\0');
+      DWORD written = GetEnvironmentVariableW(L"LINKPULSE_ENGINE_DATA_DIR", env_dir.data(), env_len);
+      if (written > 0 && written < env_len) {
+        env_dir.resize(written);
+        return std::filesystem::path {env_dir};
+      }
+    }
+
+    PWSTR program_data = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramData, KF_FLAG_CREATE, nullptr, &program_data)) && program_data) {
+      std::filesystem::path result = std::filesystem::path {program_data} / L"LinkPulse" / L"engine";
+      CoTaskMemFree(program_data);
+      return result;
+    }
+
+    return std::filesystem::path {L"C:\\ProgramData\\LinkPulse\\engine"};
   }
 
   std::string from_sockaddr(const sockaddr *const socket_address) {

@@ -90,10 +90,13 @@ list(PREPEND PLATFORM_LIBRARIES
         libwinpthread.a
         minhook::minhook
         ntdll
+        ole32
         setupapi
+        shell32
         shlwapi
         synchronization.lib
         userenv
+        uuid
         ws2_32
         wsock32
 )

@@ -579,20 +579,20 @@ namespace config {
   sunshine_t sunshine {
     false, // hide_tray_controls
     true, // enable_pairing
-    true, // enable_discovery
+    false, // enable_discovery (disabled by default; discovery handled by LinkPulse)
     false, // envvar_compatibility_mode
     "en",  // locale
     2,  // min_log_level
-    0,  // flags
+    0,  // flags (UPnP disabled by default)
     {},  // User file
     {},  // Username
     {},  // Password
     {},  // Password Salt
     platf::appdata().string() + "/sunshine.conf",  // config file
     {},  // cmd args
-    47989,  // Base port number
+    48189,  // Base port number (HTTPS 48184 / HTTP 48189 / Video 48198 / Control 48199 / Audio 48200 / RTSP 48210)
     "ipv4",  // Address family
-    platf::appdata().string() + "/sunshine.log",  // log file
+    platf::appdata().string() + "/engine.log",  // log file
     false,  // notify_pre_releases
     false,  // legacy_ordering
     {},  // prep commands
@@ -1088,7 +1088,18 @@ namespace config {
 #ifndef __ANDROID__
     // TODO: Android can possibly support this
     if (!fs::exists(stream.file_apps.c_str())) {
-      fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps);
+      auto apps_parent = fs::path(stream.file_apps).parent_path();
+      if (!apps_parent.empty()) {
+        fs::create_directories(apps_parent);
+      }
+      if (fs::exists(SUNSHINE_ASSETS_DIR "/apps.json")) {
+        fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps);
+      } else {
+        file_handler::write_file(
+          stream.file_apps.c_str(),
+          "{\n  \"env\": {},\n  \"apps\": [\n    {\n      \"name\": \"Desktop\",\n      \"image-path\": \"desktop.png\",\n      \"allow-client-commands\": false\n    }\n  ]\n}\n"
+        );
+      }
     }
 #endif
 
